@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WALtch Storage Monitor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="logo-mark"></span>
+      <div>
+        <h1>WALtch Storage Monitor</h1>
+        <p class="subtitle">Read-only storage status dashboard</p>
+      </div>
+    </div>
+    <div class="meta">
+      <span id="generatedAt" class="muted">loading…</span>
+      <button id="refreshBtn" class="ghost-btn" type="button" title="Refresh now">Refresh</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="overview-grid">
+      <article class="card">
+        <div class="card-label">Storage Backend</div>
+        <div class="card-value" id="storageType">—</div>
+        <div class="card-sub" id="encryptionBadge">encryption: unknown</div>
+      </article>
+      <article class="card">
+        <div class="card-label">Total Backups</div>
+        <div class="card-value" id="totalBackups">—</div>
+        <div class="card-sub" id="totalInstances">— instances</div>
+      </article>
+      <article class="card">
+        <div class="card-label">Total Backup Size</div>
+        <div class="card-value" id="totalSize">—</div>
+        <div class="card-sub">uncompressed</div>
+      </article>
+      <article class="card">
+        <div class="card-label">Status</div>
+        <div class="card-value status-ok" id="statusBadge">OK</div>
+        <div class="card-sub" id="lastUpdated">—</div>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Instances</h2>
+        <input id="instanceFilter" class="filter-input" type="search" placeholder="Filter instances…" />
+      </div>
+      <div class="table-wrap">
+        <table class="data-table" id="instancesTable">
+          <thead>
+            <tr>
+              <th>Instance</th>
+              <th>Type</th>
+              <th>Full</th>
+              <th>Incremental</th>
+              <th>Total Size</th>
+              <th>Last Backup</th>
+              <th>Last Backup ID</th>
+            </tr>
+          </thead>
+          <tbody id="instancesBody">
+            <tr class="empty-row"><td colspan="7">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Recent Backups</h2>
+        <label class="toggle">
+          <input id="onlyFull" type="checkbox" /> Only full backups
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table" id="backupsTable">
+          <thead>
+            <tr>
+              <th>Instance</th>
+              <th>Type</th>
+              <th>Kind</th>
+              <th>Start</th>
+              <th>End</th>
+              <th>Size</th>
+              <th>Encrypted</th>
+              <th>Backup ID</th>
+            </tr>
+          </thead>
+          <tbody id="backupsBody">
+            <tr class="empty-row"><td colspan="8">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <span>WALtch monitoring interface — read-only. All backup and rollback operations are performed via CLI.</span>
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

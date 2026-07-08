@@ -1,0 +1,99 @@
+# WALtch test/dev environment: MySQL 8 + H2 TCP server + MinIO (S3-compatible).
+#
+# Brings up:
+#   - mysql:     MySQL 8 with binlog + GTID enabled, plus mysqldump/mysql clients.
+#   - h2:        H2 TCP server reachable at jdbc:h2:tcp://h2:9092/app
+#   - minio:     S3-compatible object storage with a pre-created bucket.
+#
+# Usage:
+#   docker compose -f tests/docker-compose.yml up -d
+#   make docker-test           # MySQL full-backup E2E against this stack
+#   make docker-test-h2        # H2 full-backup E2E against this stack
+#   make docker-test-s3        # MySQL full-backup E2E storing to MinIO
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: waltch-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: app
+      MYSQL_USER: backup_user
+      MYSQL_PASSWORD: backuppass
+    command:
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog_format=ROW
+      - --gtid_mode=ON
+      - --enforce-gtid-consistency=ON
+      - --binlog_row_metadata=FULL
+      - --default-authentication-plugin=mysql_native_password
+      - --character-set-server=utf8mb4
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -prootpass || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  mysql-init:
+    image: mysql:8.0
+    container_name: waltch-mysql-init
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: rootpass
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mysql -h mysql -uroot <<'SQL'
+        GRANT SELECT, RELOAD, REPLICATION CLIENT, REPLICATION SLAVE, LOCK TABLES, PROCESS, SHOW VIEW, EVENT, TRIGGER, BACKUP_ADMIN ON *.* TO 'backup_user'@'%';
+        CREATE DATABASE IF NOT EXISTS app_test;
+        USE app;
+        CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY, name VARCHAR(255), email VARCHAR(255));
+        INSERT IGNORE INTO users VALUES (1, 'Alice', 'alice@example.com'), (2, 'Bob', 'bob@example.com');
+        SQL
+    restart: "no"
+
+  h2:
+    image: oscarfonts/h2:latest
+    container_name: waltch-h2
+    environment:
+      H2_OPTIONS: "-ifNotExists -baseDir /opt/h2-data"
+    ports:
+      - "9092:9092"
+      - "8082:8082"
+    volumes:
+      - h2-data:/opt/h2-data
+
+  minio:
+    image: minio/minio:latest
+    container_name: waltch-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: waltch-minio-init
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sleep 2
+        mc alias set local http://minio:9000 minioadmin minioadmin
+        mc mb -p local/waltch || true
+        mc anonymous set download local/waltch || true
+
+volumes:
+  h2-data:
+  minio-data:

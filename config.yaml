@@ -1,0 +1,55 @@
+# WALtch sample configuration.
+# Variables referenced as ${VAR} are expanded from the environment at startup.
+# Pair this file with .env-dev (or a real .env) when launching waltch:
+#   set -a; . ./.env-dev; set +a
+#   ./waltch backup --config config.yaml --instance prod-mysql
+
+storage:
+  # Use the S3-compatible RustFS endpoint configured in .env-dev.
+  type: s3
+  bucket: ${STORAGE_BUCKET}
+  region: us-east-1
+  endpoint: ${STORAGE_ENDPOINT}
+  access_key: ${AWS_ACCESS_KEY_ID}
+  secret_key: ${AWS_SECRET_ACCESS_KEY}
+  use_path_style: true
+  # Optional AES-256-GCM at rest. Provide a base64-encoded 32-byte key.
+  # Generate one with: openssl rand -base64 32
+  # encryption_key: ${WALTCH_ENCRYPTION_KEY}
+
+databases:
+  - type: mysql
+    name: prod-mysql
+    host: 127.0.0.1
+    port: 3306
+    user: backup_user
+    password: ${MYSQL_PASSWORD}
+    backup:
+      full_interval: 24h
+      incremental: true
+      retention_days: 14
+      retention_min_full: 3
+      segment_size_bytes: 16777216   # 16 MiB
+      segment_flush_interval: 60s
+
+  - type: h2
+    name: app-h2
+    jdbc_url: jdbc:h2:tcp://127.0.0.1:9092/~/app
+    user: sa
+    password: ""
+    h2_jar_path: /opt/h2/h2.jar
+    backup:
+      full_interval: 6h
+      incremental: false
+      retention_days: 7
+      retention_min_full: 2
+
+logging:
+  level: info
+  json: true
+
+server:
+  # Read-only monitoring HTTP server. Disable in production if not needed.
+  enabled: false
+  address: ":9090"
+  base_path: "/"

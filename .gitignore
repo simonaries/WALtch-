@@ -1,0 +1,21 @@
+# Build artifacts
+/waltch
+/dist/
+*.test
+
+# Local storage / runtime data
+/backups/
+/local-backups/
+/s3-backups/
+/tests/run/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Real env files (keep .env-dev as the example)
+.env
+.env.local
+.env-prod
