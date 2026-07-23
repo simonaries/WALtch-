@@ -3,6 +3,7 @@
 # Pair this file with .env-dev (or a real .env) when launching waltch:
 #   set -a; . ./.env-dev; set +a
 #   ./waltch backup --config config.yaml --instance prod-mysql
+#   ./waltch stream --config config.yaml   # continuous streaming replication
 
 storage:
   # Use the S3-compatible RustFS endpoint configured in .env-dev.
@@ -31,6 +32,13 @@ databases:
       retention_min_full: 3
       segment_size_bytes: 16777216   # 16 MiB
       segment_flush_interval: 60s
+      # Streaming replication (Litestream-style continuous backup)
+      streaming:
+        enabled: true
+        sync_interval: 1s             # Flush segments every 1 second
+        snapshot_interval: 24h        # New full snapshot every 24 hours
+        max_segment_bytes: 16777216   # 16 MiB max segment before flush
+        retention: 168h               # 7 days of streaming segments
 
   - type: h2
     name: app-h2
@@ -43,6 +51,47 @@ databases:
       incremental: false
       retention_days: 7
       retention_min_full: 2
+      streaming:
+        enabled: true
+        sync_interval: 30s            # Poll for changes every 30 seconds
+        snapshot_interval: 24h
+        max_segment_bytes: 16777216
+        retention: 168h
+
+  - type: postgresql
+    name: prod-postgres
+    host: 127.0.0.1
+    port: 5432
+    user: backup_user
+    password: ${POSTGRES_PASSWORD}
+    database: app
+    backup:
+      full_interval: 24h
+      incremental: false
+      retention_days: 14
+      retention_min_full: 3
+      streaming:
+        enabled: true
+        sync_interval: 1s
+        snapshot_interval: 24h
+        max_segment_bytes: 16777216
+        retention: 168h
+        slot_name: waltch_prod_postgres  # Logical replication slot name
+
+  - type: sqlite
+    name: app-sqlite
+    file_path: /data/app.db
+    backup:
+      full_interval: 6h
+      incremental: false
+      retention_days: 7
+      retention_min_full: 2
+      streaming:
+        enabled: true
+        sync_interval: 1s             # Check WAL file every 1 second
+        snapshot_interval: 24h
+        max_segment_bytes: 16777216
+        retention: 168h
 
 logging:
   level: info

@@ -41,8 +41,10 @@ type Database struct {
 	Port       int            `yaml:"port"`
 	User       string         `yaml:"user"`
 	Password   string         `yaml:"password"`
+	Database   string         `yaml:"database"`
 	JdbcURL    string         `yaml:"jdbc_url"`
 	H2JarPath  string         `yaml:"h2_jar_path"`
+	FilePath   string         `yaml:"file_path"`
 	Backup     BackupPolicy   `yaml:"backup"`
 	Properties map[string]any `yaml:",inline"`
 }
@@ -55,6 +57,17 @@ type BackupPolicy struct {
 	RetentionMinFull  int      `yaml:"retention_min_full"`
 	SegmentSizeBytes  int64    `yaml:"segment_size_bytes"`
 	SegmentFlushInterval Duration `yaml:"segment_flush_interval"`
+	Streaming         StreamingPolicy `yaml:"streaming"`
+}
+
+// StreamingPolicy configures continuous streaming replication.
+type StreamingPolicy struct {
+	Enabled          bool     `yaml:"enabled"`
+	SyncInterval     Duration `yaml:"sync_interval"`      // How often to flush segments to storage (default: 1s)
+	SnapshotInterval Duration `yaml:"snapshot_interval"`  // How often to create new full snapshots (default: 24h)
+	MaxSegmentBytes  int64    `yaml:"max_segment_bytes"`  // Max segment size before flushing (default: 16MB)
+	Retention        Duration `yaml:"retention"`           // How long to retain streaming segments (default: 168h = 7 days)
+	SlotName         string   `yaml:"slot_name"`           // PostgreSQL replication slot name (default: waltch_<name>)
 }
 
 // LoggingConfig configures logging output.
@@ -205,6 +218,18 @@ func applyDefaults(cfg *Config) {
 		if db.Backup.SegmentFlushInterval == 0 {
 			db.Backup.SegmentFlushInterval = Duration(60 * time.Second)
 		}
+		if db.Backup.Streaming.SyncInterval == 0 {
+			db.Backup.Streaming.SyncInterval = Duration(1 * time.Second)
+		}
+		if db.Backup.Streaming.SnapshotInterval == 0 {
+			db.Backup.Streaming.SnapshotInterval = Duration(24 * time.Hour)
+		}
+		if db.Backup.Streaming.MaxSegmentBytes == 0 {
+			db.Backup.Streaming.MaxSegmentBytes = 16 * 1024 * 1024
+		}
+		if db.Backup.Streaming.Retention == 0 {
+			db.Backup.Streaming.Retention = Duration(168 * time.Hour)
+		}
 	}
 	if cfg.Server != nil {
 		if cfg.Server.Address == "" {
@@ -273,6 +298,23 @@ func Validate(cfg *Config) error {
 			}
 			if db.H2JarPath == "" {
 				return fmt.Errorf("database %q: h2_jar_path is required for h2", db.Name)
+			}
+		case "postgresql":
+			if db.Host == "" {
+				return fmt.Errorf("database %q: host is required for postgresql", db.Name)
+			}
+			if db.Port == 0 {
+				return fmt.Errorf("database %q: port is required for postgresql", db.Name)
+			}
+			if db.User == "" {
+				return fmt.Errorf("database %q: user is required for postgresql", db.Name)
+			}
+			if db.Database == "" {
+				return fmt.Errorf("database %q: database is required for postgresql", db.Name)
+			}
+		case "sqlite":
+			if db.FilePath == "" {
+				return fmt.Errorf("database %q: file_path is required for sqlite", db.Name)
 			}
 		default:
 			return fmt.Errorf("database %q: unsupported type %q", db.Name, db.Type)

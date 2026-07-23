@@ -18,6 +18,8 @@ import (
 	"waltch/internal/plugin"
 	h2plugin "waltch/internal/plugin/h2"
 	mysqlplugin "waltch/internal/plugin/mysql"
+	pgplugin "waltch/internal/plugin/postgresql"
+	sqliteplugin "waltch/internal/plugin/sqlite"
 	"waltch/internal/storage"
 	"waltch/pkg/version"
 )
@@ -36,8 +38,8 @@ func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "waltch",
 		Short: "WALtch is a database backup and recovery tool",
-		Long: "WALtch performs full and incremental backups of MySQL and H2 databases\n" +
-			"and stores them on local or S3-compatible object storage.",
+		Long: "WALtch performs full and incremental backups of MySQL, H2, PostgreSQL,\n" +
+			"and SQLite databases and stores them on local or S3-compatible object storage.",
 		SilenceUsage: true,
 		Version:      version.Version,
 	}
@@ -50,6 +52,7 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(
 		newBackupCommand(gf),
 		newDaemonCommand(gf),
+		newStreamCommand(gf),
 		newListCommand(gf),
 		newVerifyCommand(gf),
 		newRestoreCommand(gf),
@@ -87,6 +90,8 @@ func buildApp(ctx context.Context, gf *globalFlags) (*appContext, error) {
 	reg := plugin.NewRegistry()
 	reg.Register("mysql", mysqlplugin.New)
 	reg.Register("h2", h2plugin.New)
+	reg.Register("postgresql", pgplugin.New)
+	reg.Register("sqlite", sqliteplugin.New)
 
 	return &appContext{cfg: cfg, storage: s, mds: mds, plugins: reg, log: log}, nil
 }

@@ -31,6 +31,9 @@ func (p *Plugin) Type() string { return "mysql" }
 // SupportsIncremental reports true.
 func (p *Plugin) SupportsIncremental() bool { return true }
 
+// SupportsStreaming reports true; MySQL streams binlog changes continuously.
+func (p *Plugin) SupportsStreaming() bool { return true }
+
 // DetectVersion connects to MySQL and returns its version.
 func (p *Plugin) DetectVersion(ctx context.Context, cfg config.Database) (string, error) {
 	db, err := openDB(ctx, cfg, 5*time.Second)

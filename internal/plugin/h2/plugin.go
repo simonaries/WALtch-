@@ -30,6 +30,97 @@ func (p *Plugin) Type() string { return "h2" }
 // SupportsIncremental reports false.
 func (p *Plugin) SupportsIncremental() bool { return false }
 
+// SupportsStreaming reports true; H2 streams changes via polling
+// INFORMATION_SCHEMA.TABLES.LAST_MODIFICATION and uploading SCRIPT dumps.
+func (p *Plugin) SupportsStreaming() bool { return true }
+
+// StreamChanges starts continuous polling-based streaming and blocks until
+// ctx is cancelled. When table modifications are detected, a SCRIPT dump is
+// uploaded as a streaming segment.
+func (p *Plugin) StreamChanges(ctx context.Context, pctx plugin.PluginContext, from model.LogPosition) error {
+	generation := newGenerationID()
+	streamer := newH2Streamer(pctx, generation)
+	return streamer.Run(ctx, from)
+}
+
+// RestoreStreaming downloads and replays streaming segments via RunScript,
+// stopping at stopAt. Each segment is a full SCRIPT dump, so replaying them
+// in order replaces the database state up to the target point in time.
+func (p *Plugin) RestoreStreaming(ctx context.Context, pctx plugin.PluginContext, segments []model.BackupMetadata, stopAt time.Time) error {
+	for _, seg := range segments {
+		if len(seg.StoragePaths) == 0 {
+			continue
+		}
+		// Stop at the first segment that starts after the target time.
+		if !stopAt.IsZero() && seg.StartTime.After(stopAt) {
+			break
+		}
+		path := seg.StoragePaths[0]
+		r, err := pctx.Storage.Download(ctx, path)
+		if err != nil {
+			return fmt.Errorf("download segment %s: %w", path, err)
+		}
+		sqlBytes, err := io.ReadAll(r)
+		_ = r.Close()
+		if err != nil {
+			return fmt.Errorf("read segment %s: %w", path, err)
+		}
+		if err := runH2RunScript(ctx, pctx.Config, sqlBytes); err != nil {
+			return fmt.Errorf("replay segment %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// CreateSnapshot runs SCRIPT to create a full snapshot for a new streaming
+// generation and uploads it as the base for streaming. The current Unix
+// timestamp is recorded as the streaming start position.
+func (p *Plugin) CreateSnapshot(ctx context.Context, pctx plugin.PluginContext) (model.BackupMetadata, error) {
+	start := time.Now().UTC()
+	cfg := pctx.Config
+	generation := newGenerationID()
+	backupID := newBackupID()
+	ts := start.Format("20060102T150405Z")
+	objectPath := fmt.Sprintf("h2/stream/%s/%s/snapshot_%s_%s.sql.gz", cfg.Name, generation, ts, backupID)
+
+	dump, err := runH2Shell(ctx, cfg, "SCRIPT;")
+	if err != nil {
+		return model.BackupMetadata{}, err
+	}
+	cleaned := cleanH2Script(dump)
+
+	uploadMeta := storage.UploadMeta{Compress: true, Encrypt: pctx.Encryption}
+	objInfo, err := pctx.Storage.Upload(ctx, objectPath, bytes.NewReader([]byte(cleaned)), uploadMeta)
+	if err != nil {
+		return model.BackupMetadata{}, fmt.Errorf("upload h2 snapshot: %w", err)
+	}
+
+	pos := model.LogPosition{Offset: uint32(start.Unix())}
+
+	version, _ := p.DetectVersion(ctx, cfg)
+	meta := model.BackupMetadata{
+		ID:              backupID,
+		InstanceName:    cfg.Name,
+		DatabaseType:    p.Type(),
+		DatabaseVersion: version,
+		BackupType:      model.BackupTypeStreaming,
+		StartTime:       start,
+		EndTime:         time.Now().UTC(),
+		ToPosition:      pos,
+		StoragePaths:    []string{objectPath},
+		Size:            objInfo.Size,
+		Encrypted:       objInfo.Encrypted,
+		Checksum:        objInfo.Checksum,
+		Generation:      generation,
+		Note:            "streaming snapshot",
+	}
+	if err := pctx.Metadata.Save(ctx, meta); err != nil {
+		_ = pctx.Storage.Delete(ctx, objectPath)
+		return model.BackupMetadata{}, fmt.Errorf("save snapshot metadata: %w", err)
+	}
+	return meta, nil
+}
+
 // DetectVersion runs the H2 Shell with a version probe.
 func (p *Plugin) DetectVersion(ctx context.Context, cfg config.Database) (string, error) {
 	// Run a trivial SQL that returns the H2 version.

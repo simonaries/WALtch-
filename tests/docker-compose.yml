@@ -94,6 +94,81 @@ services:
         mc mb -p local/waltch || true
         mc anonymous set download local/waltch || true
 
+  postgres:
+    image: postgres:16
+    container_name: waltch-postgres
+    environment:
+      POSTGRES_PASSWORD: rootpass
+      POSTGRES_USER: root
+      POSTGRES_DB: app
+    command:
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U root -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  postgres-init:
+    image: postgres:16
+    container_name: waltch-postgres-init
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: rootpass
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        psql -h postgres -U root -d app <<'SQL'
+        CREATE ROLE backup_user WITH LOGIN PASSWORD 'backuppass';
+        GRANT ALL PRIVILEGES ON DATABASE app TO backup_user;
+        GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO backup_user;
+        GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO backup_user;
+        CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY, name VARCHAR(255), email VARCHAR(255));
+        INSERT INTO users VALUES (1, 'Alice', 'alice@example.com'), (2, 'Bob', 'bob@example.com');
+        SQL
+    restart: "no"
+
+  sqlite:
+    image: alpine:3.20
+    container_name: waltch-sqlite
+    command: sleep infinity
+    volumes:
+      - sqlite-data:/data
+    entrypoint: ["/bin/sh", "-c"]
+    healthcheck:
+      test: ["CMD", "sqlite3", "/data/app.db", "SELECT 1;"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  sqlite-init:
+    image: alpine:3.20
+    container_name: waltch-sqlite-init
+    depends_on:
+      sqlite:
+        condition: service_healthy
+    volumes:
+      - sqlite-data:/data
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        apk add --no-cache sqlite
+        sqlite3 /data/app.db <<'SQL'
+        CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY, name TEXT, email TEXT);
+        INSERT INTO users VALUES (1, 'Alice', 'alice@example.com'), (2, 'Bob', 'bob@example.com');
+        SQL
+    restart: "no"
+
 volumes:
   h2-data:
   minio-data:
+  sqlite-data:

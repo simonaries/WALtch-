@@ -43,6 +43,24 @@ type Plugin interface {
 	RestoreIncremental(ctx context.Context, pctx PluginContext, incrementals []model.BackupMetadata, stopAt time.Time) error
 	// SupportsIncremental reports whether incremental backup is supported.
 	SupportsIncremental() bool
+	// StreamChanges starts continuous change streaming (like Litestream's WAL replication).
+	// It blocks until ctx is cancelled, flushing change segments to storage periodically.
+	// Plugins that do not support streaming must return ErrNotSupported.
+	StreamChanges(ctx context.Context, pctx PluginContext, from model.LogPosition) error
+	// SupportsStreaming reports whether continuous streaming is supported.
+	SupportsStreaming() bool
+	// RestoreStreaming replays streaming segments to recover to a target point in time.
+	// Plugins that do not support streaming must return ErrNotSupported.
+	RestoreStreaming(ctx context.Context, pctx PluginContext, segments []model.BackupMetadata, stopAt time.Time) error
+	// CreateSnapshot creates a full snapshot for a new streaming generation.
+	CreateSnapshot(ctx context.Context, pctx PluginContext) (model.BackupMetadata, error)
+}
+
+// StreamContext holds streaming-specific state.
+type StreamContext struct {
+	PluginContext
+	Generation   string // generation ID (similar to Litestream generations)
+	LastPosition model.LogPosition
 }
 
 // ErrNotSupported indicates an operation is not supported by the plugin.
