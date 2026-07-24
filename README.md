@@ -1,110 +1,107 @@
 # WALtch
 
-WALtch is a database backup and recovery tool with a unified CLI and a plugin
-architecture. It supports **MySQL**, **PostgreSQL**, **H2**, and **SQLite3**
-databases with full and incremental backups, **Litestream-style continuous
-streaming replication** (WAL/binlog/changelog), and point-in-time recovery.
-Backups are written to **local** or **S3-compatible** object storage with
-built-in **gzip** compression, optional **AES-256-GCM** encryption, and
-**SHA-256** checksums.
+WALtch 是一款数据库备份与恢复工具，采用统一 CLI 和插件架构。支持 **MySQL**、
+**PostgreSQL**、**H2** 和 **SQLite3** 四种数据库，提供完整备份、增量备份、
+**Litestream 风格的持续流式复制**（WAL/binlog/changelog）以及时间点恢复
+（PITR）。备份可写入**本地**或**兼容 S3 的对象存储**，内置 **gzip** 压缩、
+可选的 **AES-256-GCM** 加密以及 **SHA-256** 校验。
 
-A read-only HTTP dashboard shows storage status; **all backup and rollback
-operations are performed through the CLI**.
+提供只读 HTTP 监控面板；**所有备份与回滚操作均通过 CLI 执行**。
 
 ---
 
-## Table of contents
+## 目录
 
-1. [Features](#features)
-2. [Quick start](#quick-start)
-3. [Configuration](#configuration)
-4. [CLI reference](#cli-reference)
-5. [Streaming replication](#streaming-replication)
-6. [Rollback / restore guide](#rollback--restore-guide)
-7. [Monitoring dashboard](#monitoring-dashboard)
-8. [Docker setup (MySQL + H2 + PostgreSQL + SQLite + S3)](#docker-setup-mysql--h2--postgresql--sqlite--s3)
-9. [Build & test](#build--test)
-10. [Validation criteria](#validation-criteria)
-11. [Project layout](#project-layout)
-12. [Security notes](#security-notes)
-13. [Troubleshooting](#troubleshooting)
+1. [功能特性](#功能特性)
+2. [快速开始](#快速开始)
+3. [配置说明](#配置说明)
+4. [CLI 命令参考](#cli-命令参考)
+5. [流式复制](#流式复制)
+6. [回滚 / 恢复指南](#回滚--恢复指南)
+7. [监控面板](#监控面板)
+8. [Docker 环境搭建（MySQL + H2 + PostgreSQL + SQLite + S3）](#docker-环境搭建)
+9. [构建与测试](#构建与测试)
+10. [验证标准](#验证标准)
+11. [项目结构](#项目结构)
+12. [安全说明](#安全说明)
+13. [故障排查](#故障排查)
 
 ---
 
-## Features
+## 功能特性
 
-| Area | What WALtch does |
+| 功能 | 说明 |
 | --- | --- |
-| MySQL full backup | `mysqldump --single-transaction --source-data=2 --routines --triggers --events --hex-blob --all-databases` |
-| MySQL incremental | Replicates binlog via the `go-mysql` protocol; segments are uploaded as JSONL `.events.gz` |
-| MySQL PITR | Replays full backup + incremental JSONL up to `--target-time` |
-| MySQL streaming | Continuous binlog streaming (Litestream-style) with periodic snapshots |
-| PostgreSQL full backup | `pg_dump` with custom format; privileged statements stripped for safe restore |
-| PostgreSQL streaming | Logical replication via `pg_recvlogical` + `wal2json` plugin; WAL changes streamed as JSONL |
-| PostgreSQL PITR | Restore snapshot + replay streaming WAL segments up to `--target-time` |
-| H2 backup | Runs `SCRIPT;` through `org.h2.tools.Shell`; cleans Shell framing |
-| H2 restore | Imports SQL through `org.h2.tools.RunScript` |
-| H2 streaming | Polls `INFORMATION_SCHEMA.TABLES.LAST_MODIFICATION`; creates SCRIPT dumps on change |
-| SQLite3 backup | `sqlite3 .dump` + `.read` for backup/restore |
-| SQLite3 streaming | WAL file monitoring (Litestream-style); captures new WAL pages, checkpoints after flush |
-| Storage | Local filesystem or any S3-compatible backend (AWS S3, MinIO, RustFS) |
-| Pipeline | gzip → optional AES-256-GCM → object store; SHA-256 recorded on plaintext |
-| Metadata | Stored as JSON objects alongside data: `metadata/{db_type}/{instance}/{id}.json` |
-| Retention | `retention_days` + `retention_min_full`; cascade-deletes orphaned incrementals |
-| Daemon | Per-instance goroutines; SIGINT/SIGTERM cancellation |
-| Streaming daemon | `waltch stream` — continuous replication with generation-based snapshots |
-| Monitoring | Read-only HTTP dashboard at `/api/status`, `/api/backups` |
+| MySQL 完整备份 | `mysqldump --single-transaction --source-data=2 --routines --triggers --events --hex-blob --all-databases` |
+| MySQL 增量备份 | 通过 `go-mysql` 协议复制 binlog；分段上传为 JSONL `.events.gz` |
+| MySQL 时间点恢复 | 重放完整备份 + 增量 JSONL，恢复到 `--target-time` |
+| MySQL 流式复制 | 持续 binlog 流式传输（Litestream 风格），定期创建快照 |
+| PostgreSQL 完整备份 | `pg_dump` 自定义格式；自动剥离特权语句以安全恢复 |
+| PostgreSQL 流式复制 | 通过 `pg_recvlogical` + `wal2json` 插件进行逻辑复制；WAL 变更以 JSONL 流式传输 |
+| PostgreSQL 时间点恢复 | 恢复快照 + 重放流式 WAL 分段，恢复到 `--target-time` |
+| H2 备份 | 通过 `org.h2.tools.Shell` 执行 `SCRIPT`；自动清理 Shell 输出格式 |
+| H2 恢复 | 通过 `org.h2.tools.RunScript` 导入 SQL |
+| H2 流式复制 | 轮询 `INFORMATION_SCHEMA.TABLES.LAST_MODIFICATION`；检测到变更时创建 SCRIPT 转储 |
+| SQLite3 备份 | `sqlite3 .dump` + `.read` 用于备份/恢复 |
+| SQLite3 流式复制 | WAL 文件监控（Litestream 风格）；捕获新的 WAL 页面，刷新后执行 checkpoint |
+| 存储 | 本地文件系统或任意兼容 S3 的后端（AWS S3、MinIO、RustFS） |
+| 处理管线 | gzip → 可选 AES-256-GCM → 对象存储；SHA-256 基于明文计算 |
+| 元数据 | 以 JSON 对象存储于数据旁：`metadata/{db_type}/{instance}/{id}.json` |
+| 保留策略 | `retention_days` + `retention_min_full`；级联删除孤立的增量备份 |
+| 守护进程 | 每个实例一个 goroutine；支持 SIGINT/SIGTERM 优雅退出 |
+| 流式守护进程 | `waltch stream` — 基于代（generation）的持续复制与快照 |
+| 监控 | 只读 HTTP 面板，提供 `/api/status`、`/api/backups` |
 
 ---
 
-## Quick start
+## 快速开始
 
 ```bash
-# 1. Build the binary.
+# 1. 构建二进制文件
 make build
 
-# 2. Generate a sample config (or use the repo's config.yaml).
+# 2. 生成示例配置（或使用仓库自带的 config.yaml）
 ./waltch init
 
-# 3. Load environment variables (uses the provided .env-dev for S3 credentials).
+# 3. 加载环境变量（使用提供的 .env-dev 获取 S3 凭证）
 set -a; . ./.env-dev; set +a
 
-# 4. Run your first backup.
+# 4. 执行首次备份
 ./waltch backup --config config.yaml --instance prod-mysql
 
-# 5. List and verify.
+# 5. 列出并验证备份
 ./waltch list   --config config.yaml
 ./waltch verify --config config.yaml --instance prod-mysql --backup-id <id>
 
-# 6. Start the read-only dashboard.
+# 6. 启动只读监控面板
 ./waltch server --config config.yaml --address :9090
-# Open http://localhost:9090/
+# 浏览器打开 http://localhost:9090/
 
-# 7. Start continuous streaming replication (Litestream-style).
+# 7. 启动持续流式复制（Litestream 风格）
 ./waltch stream --config config.yaml
 ```
 
 ---
 
-## Configuration
+## 配置说明
 
-WALtch reads YAML. `${VAR}` references are expanded from the environment;
-**unset required variables cause a fail-fast error at startup**.
+WALtch 读取 YAML 配置文件。`${VAR}` 引用会从环境变量中展开；
+**未设置的必需变量将在启动时立即报错**。
 
 ```yaml
 storage:
-  type: s3                       # or "local"
+  type: s3                       # 或 "local"
   bucket: ${STORAGE_BUCKET}
   region: ${AWS_REGION}
-  endpoint: ${STORAGE_ENDPOINT}  # set for MinIO/RustFS; leave blank for AWS S3
+  endpoint: ${STORAGE_ENDPOINT}  # MinIO/RustFS 需设置；AWS S3 留空
   access_key: ${AWS_ACCESS_KEY_ID}
   secret_key: ${AWS_SECRET_ACCESS_KEY}
-  use_path_style: true           # required for MinIO/RustFS
-  # encryption_key: <base64-encoded 32-byte key>   # optional AES-256-GCM
+  use_path_style: true           # MinIO/RustFS 必须设为 true
+  # encryption_key: <base64 编码的 32 字节密钥>   # 可选的 AES-256-GCM 加密
 
 databases:
   - type: mysql
-    name: prod-mysql             # must be unique across the file
+    name: prod-mysql             # 在配置文件中必须唯一
     host: 127.0.0.1
     port: 3306
     user: backup_user
@@ -116,7 +113,7 @@ databases:
       retention_min_full: 3
       segment_size_bytes: 16777216
       segment_flush_interval: 60s
-      # Streaming replication (Litestream-style continuous backup)
+      # 流式复制（Litestream 风格的持续备份）
       streaming:
         enabled: true
         sync_interval: 1s
@@ -187,21 +184,21 @@ server:
   base_path: "/"
 ```
 
-### MySQL prerequisites
+### MySQL 前置条件
 
 ```sql
--- The backup user needs replication + dump privileges:
+-- 备份用户需要复制和转储权限：
 CREATE USER 'backup_user'@'%' IDENTIFIED BY '...';
 GRANT SELECT, RELOAD, REPLICATION CLIENT, REPLICATION SLAVE,
       LOCK TABLES, PROCESS, SHOW VIEW, EVENT, TRIGGER, BACKUP_ADMIN
 ON *.* TO 'backup_user'@'%';
 
--- For restore, the user also needs these (or use a separate restore user):
+-- 恢复时还需要以下权限（或使用单独的恢复用户）：
 -- GRANT SUPER, SYSTEM_VARIABLES_ADMIN, SESSION_VARIABLES_ADMIN ON *.* TO 'backup_user'@'%';
 -- GRANT ALL PRIVILEGES ON *.* TO 'backup_user'@'%';
 ```
 
-`my.cnf` must enable:
+`my.cnf` 必须启用以下配置：
 
 ```ini
 [mysqld]
@@ -213,26 +210,26 @@ enforce-gtid-consistency=ON
 binlog_row_metadata=FULL
 ```
 
-### H2 prerequisites
+### H2 前置条件
 
-H2 must run in TCP server mode: `java -cp h2.jar org.h2.tools.Server -tcp -tcpPort 9092`.
-`h2_jar_path` must point at a readable `h2.jar`.
+H2 必须以 TCP 服务器模式运行：`java -cp h2.jar org.h2.tools.Server -tcp -tcpPort 9092`。
+`h2_jar_path` 必须指向可读的 `h2.jar` 文件。
 
-### PostgreSQL prerequisites
+### PostgreSQL 前置条件
 
 ```sql
--- The backup user needs connect + select privileges on the target database:
+-- 备份用户需要目标数据库的连接和查询权限：
 CREATE USER backup_user WITH PASSWORD '...';
 GRANT CONNECT ON DATABASE app TO backup_user;
 GRANT USAGE ON SCHEMA public TO backup_user;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO backup_user;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO backup_user;
 
--- For streaming replication, the user needs replication privileges:
+-- 流式复制需要复制权限：
 ALTER USER backup_user WITH REPLICATION;
 ```
 
-`postgresql.conf` must enable:
+`postgresql.conf` 必须启用：
 
 ```ini
 wal_level = logical
@@ -240,121 +237,116 @@ max_wal_senders = 10
 max_replication_slots = 10
 ```
 
-The `wal2json` logical decoding output plugin must be installed on the server
-(`apt-get install postgresql-16-wal2json` or equivalent).
+服务器上必须安装 `wal2json` 逻辑解码输出插件
+（`apt-get install postgresql-16-wal2json` 或等效命令）。
 
-### SQLite prerequisites
+### SQLite 前置条件
 
-The `sqlite3` CLI must be installed and in `$PATH`. The database file must be
-writable by the WALtch process. WAL mode is enabled automatically by the
-streaming plugin (`PRAGMA journal_mode=WAL`).
+必须安装 `sqlite3` CLI 工具并确保在 `$PATH` 中。数据库文件必须对 WALtch 进程可写。
+流式插件会自动启用 WAL 模式（`PRAGMA journal_mode=WAL`）。
 
 ---
 
-## CLI reference
+## CLI 命令参考
 
 ```
 waltch [command] --config config.yaml --log-level info --log-json
 ```
 
-| Command | Purpose |
+| 命令 | 用途 |
 | --- | --- |
-| `waltch backup [--instance X] [--incremental]` | Run a full (or one-shot incremental) backup |
-| `waltch daemon` | Run the continuous scheduler (per-instance goroutines) |
-| `waltch stream` | Run continuous streaming replication (Litestream-style daemon) |
-| `waltch list [--instance X] [--type T] [--json]` | List backup metadata |
-| `waltch verify --instance X --backup-id ID` | Recompute SHA-256 and compare |
-| `waltch restore --instance X --target-time T` | Point-in-time restore (full + incremental) |
-| `waltch restore --instance X --target-time T --streaming` | Point-in-time restore from streaming backups |
-| `waltch restore --instance X --backup-id ID` | Restore a specific backup |
-| `waltch prune [--instance X] [--type T] [--dry-run]` | Apply retention policy |
-| `waltch server [--address :9090]` | Read-only monitoring HTTP server |
-| `waltch init [--force]` | Write a sample `config.yaml` |
-| `waltch version` / `waltch --version` | Print version |
+| `waltch backup [--instance X] [--incremental]` | 执行完整备份（或一次性增量备份） |
+| `waltch daemon` | 运行持续调度器（每个实例一个 goroutine） |
+| `waltch stream` | 运行持续流式复制（Litestream 风格守护进程） |
+| `waltch list [--instance X] [--type T] [--json]` | 列出备份元数据 |
+| `waltch verify --instance X --backup-id ID` | 重新计算 SHA-256 并比对 |
+| `waltch restore --instance X --target-time T` | 时间点恢复（完整 + 增量） |
+| `waltch restore --instance X --target-time T --streaming` | 从流式备份进行时间点恢复 |
+| `waltch restore --instance X --backup-id ID` | 恢复指定的备份 |
+| `waltch prune [--instance X] [--type T] [--dry-run]` | 执行保留策略清理 |
+| `waltch server [--address :9090]` | 只读监控 HTTP 服务器 |
+| `waltch init [--force]` | 生成示例 `config.yaml` |
+| `waltch version` / `waltch --version` | 打印版本信息 |
 
 ---
 
-## Streaming replication
+## 流式复制
 
-WALtch supports **Litestream-style continuous streaming replication** for all
-four database types. Each database uses its native change-tracking mechanism:
+WALtch 为全部四种数据库类型提供 **Litestream 风格的持续流式复制**。
+每种数据库使用各自的变更追踪机制：
 
-| Database | Streaming mechanism | Granularity |
+| 数据库 | 流式机制 | 粒度 |
 | --- | --- | --- |
-| MySQL | Binlog via `go-mysql` protocol | Row-level, JSONL segments |
-| PostgreSQL | Logical replication via `pg_recvlogical` + `wal2json` | Row-level, JSONL segments |
-| SQLite3 | WAL file monitoring | WAL page-level, binary segments |
-| H2 | `INFORMATION_SCHEMA.TABLES.LAST_MODIFICATION` polling | Full SCRIPT dump on change |
+| MySQL | 通过 `go-mysql` 协议捕获 binlog | 行级，JSONL 分段 |
+| PostgreSQL | 通过 `pg_recvlogical` + `wal2json` 进行逻辑复制 | 行级，JSONL 分段 |
+| SQLite3 | WAL 文件监控 | WAL 页级，二进制分段 |
+| H2 | 轮询 `INFORMATION_SCHEMA.TABLES.LAST_MODIFICATION` | 变更时生成完整 SCRIPT 转储 |
 
-### How it works
+### 工作原理
 
-The streaming daemon (`waltch stream`) follows Litestream's generation-based
-architecture:
+流式守护进程（`waltch stream`）遵循 Litestream 的基于代（generation）的架构：
 
-1. **Create a snapshot** (generation 0): a full database dump is uploaded as
-   the base for a new generation.
-2. **Stream changes**: database modifications are continuously captured and
-   uploaded as segments with `BackupType=streaming`.
-3. **Periodic snapshot**: after `snapshot_interval` (default 24h), a new full
-   snapshot is created, starting a new generation.
-4. **Retention**: expires old segments based on `streaming.retention` (default 7 days).
+1. **创建快照**（代 0）：上传完整数据库转储作为新代的基础。
+2. **流式传输变更**：持续捕获数据库修改，以 `BackupType=streaming` 标记的分段上传。
+3. **定期快照**：经过 `snapshot_interval`（默认 24 小时）后，创建新的完整快照，开始新的代。
+4. **保留策略**：根据 `streaming.retention`（默认 7 天）清理过期分段。
 
-### Starting the streaming daemon
+### 启动流式守护进程
 
 ```bash
-# Enable streaming for databases in config.yaml (backup.streaming.enabled=true),
-# then run:
+# 在 config.yaml 中为数据库启用流式功能（backup.streaming.enabled=true），
+# 然后运行：
 ./waltch stream --config config.yaml
 ```
 
-The daemon prints structured JSON logs for each snapshot and segment upload.
+守护进程会为每次快照和分段上传输出结构化的 JSON 日志。
 
-### Restoring from streaming backups
+### 从流式备份恢复
 
 ```bash
-# Restore to the latest streaming snapshot:
+# 恢复到最新的流式快照：
 ./waltch restore --config config.yaml --instance prod-mysql --streaming
 
-# Point-in-time restore from streaming backups:
+# 从流式备份进行时间点恢复：
 ./waltch restore --config config.yaml --instance prod-mysql \
   --target-time "2026-07-08 05:30:00" --streaming
 ```
 
-The restore flow:
-1. Finds the latest streaming snapshot before `--target-time`.
-2. Restores the snapshot to the target database.
-3. Replays all streaming segments between the snapshot and `--target-time`.
+恢复流程：
+1. 查找 `--target-time` 之前最新的流式快照。
+2. 将快照恢复到目标数据库。
+3. 重放快照与 `--target-time` 之间的所有流式分段。
 
-### Configuration reference
+### 流式配置参考
 
 ```yaml
 backup:
   streaming:
-    enabled: true              # Enable continuous streaming
-    sync_interval: 1s          # Flush segments to storage every N seconds
-    snapshot_interval: 24h     # Create new full snapshot every N hours
-    max_segment_bytes: 16777216 # Flush when buffer reaches this size (16 MiB)
-    retention: 168h            # Retain streaming segments for N hours (7 days)
-    slot_name: waltch_my_db    # PostgreSQL replication slot name (optional)
+    enabled: true              # 启用持续流式传输
+    sync_interval: 1s          # 每隔 N 秒将分段刷新到存储
+    snapshot_interval: 24h     # 每隔 N 小时创建新的完整快照
+    max_segment_bytes: 16777216 # 缓冲区达到此大小时刷新（16 MiB）
+    retention: 168h            # 保留流式分段 N 小时（7 天）
+    slot_name: waltch_my_db    # PostgreSQL 复制槽名称（可选）
 ```
 
-### Streaming vs. daemon mode
+### 流式模式 vs 守护进程模式
 
-| Feature | `waltch daemon` | `waltch stream` |
+| 特性 | `waltch daemon` | `waltch stream` |
 | --- | --- | --- |
-| Purpose | Scheduled full + incremental backups | Continuous real-time replication |
-| RPO | `full_interval` (e.g., 24h) | Seconds (sync_interval) |
-| Snapshots | Full backups on schedule | Periodic snapshots per generation |
-| Restore | `waltch restore` | `waltch restore --streaming` |
-| Use case | Daily/weekly backup strategy | Near-zero data loss, Litestream replacement |
+| 用途 | 按计划执行完整 + 增量备份 | 持续实时复制 |
+| RPO（数据丢失容忍度） | `full_interval`（例如 24h） | 秒级（sync_interval） |
+| 快照 | 按计划执行完整备份 | 每代定期创建快照 |
+| 恢复 | `waltch restore` | `waltch restore --streaming` |
+| 适用场景 | 每日/每周备份策略 | 接近零数据丢失，替代 Litestream |
 
 ---
 
-## Rollback / restore guide
+## 回滚 / 恢复指南
 
-**All rollback operations are CLI-only.** The monitoring dashboard is read-only.
+**所有回滚操作仅限 CLI 执行。** 监控面板为只读。
 
-### 1. List available backups to pick a restore point
+### 1. 列出可用备份，选择恢复点
 
 ```bash
 ./waltch list --config config.yaml --instance prod-mysql
@@ -367,7 +359,7 @@ prod-mysql    mysql   incremental   2026-07-08 04:00:00  2026-07-08 05:00:00  81
 prod-mysql    mysql   incremental   2026-07-08 05:00:00  2026-07-08 06:00:00  4096      20260708T050000Z-g7h8i9
 ```
 
-### 2. Verify the backup you intend to restore
+### 2. 验证要恢复的备份
 
 ```bash
 ./waltch verify --config config.yaml \
@@ -375,13 +367,13 @@ prod-mysql    mysql   incremental   2026-07-08 05:00:00  2026-07-08 06:00:00  40
   --backup-id 20260708T030000Z-a1b2c3
 ```
 
-### 3a. Point-in-time restore (MySQL, PostgreSQL)
+### 3a. 时间点恢复（MySQL、PostgreSQL）
 
-> **WARNING**: restore writes to the database configured in the restore config.
-> Always restore to a **separate target database** first, never to the live
-> production instance. The target DB must already exist and be writable.
+> **警告**：恢复操作会写入恢复配置中指定的数据库。
+> 务必先恢复到**独立的测试数据库**，切勿直接写入生产实例。
+> 目标数据库必须已存在且可写。
 
-Create `restore.yaml` pointing at the target:
+创建指向目标数据库的 `restore.yaml`：
 
 ```yaml
 storage:
@@ -392,8 +384,8 @@ storage:
   secret_key: ${AWS_SECRET_ACCESS_KEY}
   use_path_style: true
 databases:
-  - type: mysql                    # or postgresql / h2 / sqlite
-    name: prod-mysql-restore       # any name; matches the instance you restore from
+  - type: mysql                    # 或 postgresql / h2 / sqlite
+    name: prod-mysql-restore       # 任意名称；需与恢复来源的实例名一致
     host: 127.0.0.1
     port: 3306
     user: root
@@ -402,7 +394,7 @@ databases:
       incremental: false
 ```
 
-Run the restore:
+执行恢复：
 
 ```bash
 ./waltch restore --config restore.yaml \
@@ -410,20 +402,19 @@ Run the restore:
   --target-time "2026-07-08 05:30:00"
 ```
 
-What WALtch does:
+WALtch 的执行流程：
 
-1. Finds the latest full backup ending **before** `--target-time`.
-2. Imports that full backup (via `mysql` client, `psql`, `sqlite3`, or H2 RunScript).
-3. Lists incremental backups between the full's end time and `--target-time`.
-4. Replays each incremental segment as SQL, stopping at events whose timestamp
-   exceeds `--target-time`.
+1. 查找 `--target-time` **之前**最近的完整备份。
+2. 导入该完整备份（通过 `mysql` 客户端、`psql`、`sqlite3` 或 H2 RunScript）。
+3. 列出完整备份结束时间与 `--target-time` 之间的增量备份。
+4. 逐个重放增量分段为 SQL，在时间戳超过 `--target-time` 的事件处停止。
 
-Time formats accepted:
+支持的时间格式：
 
-* RFC3339: `"2026-07-08T05:30:00Z"`
-* Local:   `"2026-07-08 05:30:00"`
+* RFC3339：`"2026-07-08T05:30:00Z"`
+* 本地时间：`"2026-07-08 05:30:00"`
 
-### 3b. Restore a specific full backup (all database types)
+### 3b. 恢复指定备份（所有数据库类型）
 
 ```bash
 ./waltch restore --config restore.yaml \
@@ -431,248 +422,229 @@ Time formats accepted:
   --backup-id 20260708T030000Z-a1b2c3
 ```
 
-For H2 and SQLite there is no incremental replay — WALtch imports the chosen
-full backup via `RunScript` or `sqlite3 .read`.
+H2 和 SQLite 不支持增量重放 — WALtch 通过 `RunScript` 或 `sqlite3 .read` 导入选定的完整备份。
 
-### 3c. Streaming restore (all database types)
+### 3c. 流式恢复（所有数据库类型）
 
 ```bash
-# Restore from streaming backups (snapshot + WAL/binlog segments):
+# 从流式备份恢复（快照 + WAL/binlog 分段）：
 ./waltch restore --config restore.yaml \
   --instance prod-mysql-restore \
   --target-time "2026-07-08 05:30:00" \
   --streaming
 ```
 
-The streaming restore flow:
-1. Finds the latest streaming snapshot before `--target-time`.
-2. Restores the snapshot to the target database.
-3. Replays all streaming segments (WAL/binlog/changelog) between the snapshot
-   and `--target-time`.
+流式恢复流程：
+1. 查找 `--target-time` 之前最新的流式快照。
+2. 将快照恢复到目标数据库。
+3. 重放快照与 `--target-time` 之间的所有流式分段（WAL/binlog/changelog）。
 
-### 4. Roll back via `--target-time`
+### 4. 通过 `--target-time` 回滚
 
-To roll the database back to an earlier state:
+将数据库回滚到更早的状态：
 
 ```bash
-# Stop writes to the target DB first.
+# 先停止对目标数据库的写入操作。
 ./waltch restore --config restore.yaml \
   --instance prod-mysql-restore \
   --target-time "2026-07-08 04:15:00"
 ```
 
-### 5. Roll back via `prune --dry-run` (inspect what would be cleaned)
+### 5. 通过 `prune --dry-run` 预览清理操作
 
 ```bash
 ./waltch prune --config config.yaml --instance prod-mysql --dry-run
 ```
 
-Without `--dry-run`, expired backups (and their data objects) are deleted
-according to `retention_days` and `retention_min_full`.
+不带 `--dry-run` 时，将根据 `retention_days` 和 `retention_min_full` 删除过期备份（及其数据对象）。
 
-### Restore exit codes
+### 恢复退出码
 
-| Code | Meaning |
+| 退出码 | 含义 |
 | --- | --- |
-| 0 | Success |
-| non-zero | See the structured log line; common causes: missing full backup before target, checksum mismatch, target DB unreachable |
+| 0 | 成功 |
+| 非零 | 查看结构化日志行；常见原因：目标时间前无完整备份、校验和不匹配、目标数据库不可达 |
 
 ---
 
-## Monitoring dashboard
+## 监控面板
 
 ```bash
 ./waltch server --config config.yaml --address :9090
 ```
 
-Open `http://localhost:9090/`. The dashboard shows:
+打开 `http://localhost:9090/`。面板显示内容：
 
-* Storage backend type and encryption status.
-* Per-instance counts: full backups, incremental backups, total size, last backup time/ID.
-* A recent-backups table (filter by instance or "full only").
+* 存储后端类型和加密状态。
+* 每个实例的统计：完整备份数、增量备份数、总大小、最近备份时间/ID。
+* 最近备份表（可按实例筛选或仅显示"完整备份"）。
 
-**The dashboard has no buttons to trigger, restore, or delete backups.** All
-operations go through the CLI.
+**面板不提供触发、恢复或删除备份的按钮。** 所有操作均通过 CLI 执行。
 
-API endpoints (also read-only):
+API 端点（同样为只读）：
 
-* `GET /api/status` — aggregate storage status.
-* `GET /api/backups?instance=X&type=T` — list backup metadata.
+* `GET /api/status` — 汇总存储状态。
+* `GET /api/backups?instance=X&type=T` — 列出备份元数据。
 
 ---
 
-## Docker setup (MySQL + H2 + PostgreSQL + SQLite + S3)
+## Docker 环境搭建
 
-The repo ships a Compose stack that brings up MySQL 8, PostgreSQL 16, an H2 TCP
-server, and MinIO for local testing.
+仓库提供 Compose 编排文件，可启动 MySQL 8、PostgreSQL 16、H2 TCP 服务器和 MinIO 用于本地测试。
 
 ```bash
 docker compose -f tests/docker-compose.yml up -d
 ```
 
-| Service | Endpoint | Credentials |
+| 服务 | 端点 | 凭证 |
 | --- | --- | --- |
-| MySQL | `127.0.0.1:3306` | `backup_user` / `backuppass` (root: `rootpass`) |
-| PostgreSQL | `127.0.0.1:5432` | `root` / `rootpass`, database `app` |
-| H2 TCP | `jdbc:h2:tcp://127.0.0.1:9092/~/app` | `sa` / empty |
-| SQLite | `./tests/data/app.db` | N/A (file-based) |
-| MinIO S3 | `http://127.0.0.1:9000` | `minioadmin` / `minioadmin`, bucket `waltch` |
+| MySQL | `127.0.0.1:3306` | `backup_user` / `backuppass`（root: `rootpass`） |
+| PostgreSQL | `127.0.0.1:5432` | `root` / `rootpass`，数据库 `app` |
+| H2 TCP | `jdbc:h2:tcp://127.0.0.1:9092/~/app` | `sa` / 空密码 |
+| SQLite | `./tests/data/app.db` | 无需凭证（文件型数据库） |
+| MinIO S3 | `http://127.0.0.1:9000` | `minioadmin` / `minioadmin`，Bucket `waltch` |
 
-MySQL is configured with `log-bin`, `binlog_format=ROW`, `gtid_mode=ON`,
-`binlog_row_metadata=FULL` and seeds an `app.users` table.
+MySQL 已配置 `log-bin`、`binlog_format=ROW`、`gtid_mode=ON`、
+`binlog_row_metadata=FULL`，并初始化了 `app.users` 表。
 
-PostgreSQL is configured with `wal_level=logical`, `max_wal_senders=10`,
-`max_replication_slots=10`, and seeds an `app.users` table.
+PostgreSQL 已配置 `wal_level=logical`、`max_wal_senders=10`、
+`max_replication_slots=10`，并初始化了 `app.users` 表。
 
-Tear down with `docker compose -f tests/docker-compose.yml down -v`.
+使用以下命令销毁环境：`docker compose -f tests/docker-compose.yml down -v`。
 
 ---
 
-## Build & test
+## 构建与测试
 
 ```bash
-make build                 # build ./waltch
+make build                 # 构建 ./waltch
 make test                  # go test ./...
 make vet                   # go vet ./...
-make docker-build          # build the runtime Docker image
+make docker-build          # 构建运行时 Docker 镜像
 
-# Integration tests (require the docker-compose stack to be running):
+# 集成测试（需要先启动 docker-compose 环境）：
 make docker-up
-make docker-test           # MySQL full-backup E2E on local storage
-make docker-test-h2        # H2 full-backup E2E on local storage
-make docker-test-s3        # MySQL full-backup E2E on MinIO
-make docker-test-pg        # PostgreSQL full-backup E2E on local storage
-make docker-test-sqlite    # SQLite full-backup E2E on local storage
-make docker-test-stream    # Streaming replication E2E test
+make docker-test           # MySQL 完整备份端到端测试（本地存储）
+make docker-test-h2        # H2 完整备份端到端测试（本地存储）
+make docker-test-s3        # MySQL 完整备份端到端测试（MinIO）
+make docker-test-pg        # PostgreSQL 完整备份端到端测试（本地存储）
+make docker-test-sqlite    # SQLite 完整备份端到端测试（本地存储）
+make docker-test-stream    # 流式复制端到端测试
 make docker-down
 ```
 
 ---
 
-## Validation criteria
+## 验证标准
 
-A successful WALtch deployment satisfies all of the following:
+成功的 WALtch 部署应满足以下全部条件：
 
-1. **`waltch --version`** prints a version string.
-2. **`waltch backup --instance X`** for any configured instance produces:
-   * a `{db_type}/full/<instance>/<ts>_<id>.<ext>.gz` object,
-   * a `metadata/{db_type}/<instance>/<id>.json` object with non-empty `checksum` and `to_position`.
-3. **`waltch list`** shows the new backup row.
-4. **`waltch verify --backup-id <id>`** exits 0 and prints `status=ok`.
-5. **`waltch restore --target-time <T>`** to a separate DB succeeds; the
-   restored data matches the source up to `T`.
-6. **`waltch restore --streaming --target-time <T>`** restores from streaming
-   backups (snapshot + WAL/binlog segments) successfully.
-7. **`waltch stream`** starts without error and logs streaming activity for
-   each enabled instance.
-8. **`waltch prune --dry-run`** lists expired backups without deleting them;
-   the same command without `--dry-run` removes the listed metadata **and**
-   their storage objects.
-9. **`waltch server`** serves a dashboard at `/` and JSON at `/api/status`.
-10. **`go test ./...`** passes for all packages (config, core, mysql, h2,
-    postgresql, sqlite, storage, cmd).
-11. **`make docker-test`, `make docker-test-h2`, `make docker-test-s3`,
-    `make docker-test-pg`, `make docker-test-sqlite`** each print `PASS:`.
+1. **`waltch --version`** 输出版本字符串。
+2. **`waltch backup --instance X`** 对任意已配置实例产生：
+   * 一个 `{db_type}/full/<instance>/<ts>_<id>.<ext>.gz` 对象，
+   * 一个 `metadata/{db_type}/<instance>/<id>.json` 对象，包含非空的 `checksum` 和 `to_position`。
+3. **`waltch list`** 显示新增的备份行。
+4. **`waltch verify --backup-id <id>`** 退出码为 0 并输出 `status=ok`。
+5. **`waltch restore --target-time <T>`** 恢复到独立数据库成功；恢复数据与源数据在 `T` 时刻一致。
+6. **`waltch restore --streaming --target-time <T>`** 从流式备份（快照 + WAL/binlog 分段）成功恢复。
+7. **`waltch stream`** 正常启动，并为每个启用的实例输出流式活动日志。
+8. **`waltch prune --dry-run`** 列出过期备份但不删除；不带 `--dry-run` 的相同命令会删除列出的元数据**及其**存储对象。
+9. **`waltch server`** 在 `/` 提供面板，在 `/api/status` 提供 JSON 数据。
+10. **`go test ./...`** 所有包（config、core、mysql、h2、postgresql、sqlite、storage、cmd）测试通过。
+11. **`make docker-test`、`make docker-test-h2`、`make docker-test-s3`、
+    `make docker-test-pg`、`make docker-test-sqlite`** 各输出 `PASS:`。
 
-### E2E verification (against running RustFS S3)
+### 端到端验证（针对运行中的 RustFS S3）
 
-All criteria above were verified end-to-end against a running **RustFS** S3
-endpoint (S3-compatible object storage) with a MySQL 8.0 container:
+上述所有标准已在运行中的 **RustFS** S3 端点（兼容 S3 的对象存储）和 MySQL 8.0 容器上进行了端到端验证：
 
-| Step | Command | Result |
+| 步骤 | 命令 | 结果 |
 | --- | --- | --- |
-| Build | `make build` | `./waltch` binary produced |
-| Unit tests | `go test ./...` | All packages OK (cmd, config, core, h2, mysql, storage) |
-| Vet | `go vet ./...` | No issues |
-| Version | `./waltch version` | `waltch version dev` |
-| S3 connect | `./waltch list` (empty bucket) | `(no backups)` — auth + list OK |
-| Full backup | `./waltch backup --instance prod-mysql` | `type=full size=3863813 checksum=862bac…` |
-| List | `./waltch list` | Row appears with correct size/ID |
-| Verify | `./waltch verify --backup-id <id>` | `status=ok checksum=862bac…` |
-| Incremental | `./waltch backup --incremental` (SIGINT after 8 s) | `type=incremental segments=1` |
-| Full restore | `./waltch restore --backup-id <full-id>` | 5 users recovered |
-| PITR restore | `./waltch restore --backup-id <full-id> --target-time …` | 9 users recovered (full + binlog replay) |
-| Prune | `./waltch prune --dry-run` | `keep=3 delete=0 dry_run=true` |
-| Dashboard | `./waltch server` + `curl /api/status` | JSON with instances, counts, sizes |
-| Web UI | `curl /` | HTML dashboard served |
+| 构建 | `make build` | 生成 `./waltch` 二进制文件 |
+| 单元测试 | `go test ./...` | 所有包 OK（cmd、config、core、h2、mysql、storage） |
+| 代码检查 | `go vet ./...` | 无问题 |
+| 版本 | `./waltch version` | `waltch version dev` |
+| S3 连接 | `./waltch list`（空 Bucket） | `(no backups)` — 认证 + 列表正常 |
+| 完整备份 | `./waltch backup --instance prod-mysql` | `type=full size=3863813 checksum=862bac…` |
+| 列表 | `./waltch list` | 显示正确的大小和 ID |
+| 验证 | `./waltch verify --backup-id <id>` | `status=ok checksum=862bac…` |
+| 增量 | `./waltch backup --incremental`（8 秒后 SIGINT） | `type=incremental segments=1` |
+| 完整恢复 | `./waltch restore --backup-id <full-id>` | 恢复 5 个用户 |
+| PITR 恢复 | `./waltch restore --backup-id <full-id> --target-time …` | 恢复 9 个用户（完整 + binlog 重放） |
+| 清理 | `./waltch prune --dry-run` | `keep=3 delete=0 dry_run=true` |
+| 面板 | `./waltch server` + `curl /api/status` | JSON 包含实例、计数、大小 |
+| Web UI | `curl /` | 成功提供 HTML 面板 |
 
-Key fixes applied during verification:
+验证过程中修复的关键问题：
 
-* **GTID parsing**: MySQL 8.0 emits `SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ '…';`
-  — the regex was updated to handle the versioned comment. Without GTID,
-  position-based binlog sync does not receive events on GTID-enabled MySQL.
-* **Incremental flush on SIGINT**: the flush now uses a detached context so
-  the S3 upload completes even when the parent context is cancelled.
-* **Restore privilege stripping**: `SET @@GLOBAL.GTID_PURGED`, `SET GLOBAL`,
-  and `CHANGE MASTER` lines are stripped from the dump before restore so the
-  `mysql` client import does not require SUPER for those statements.
+* **GTID 解析**：MySQL 8.0 输出 `SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ '…';`
+  — 正则表达式已更新以处理版本化注释。在启用 GTID 的 MySQL 上，没有 GTID 则基于位置的 binlog 同步无法接收事件。
+* **SIGINT 时的增量刷新**：刷新操作现在使用分离的 context，确保 S3 上传在父 context 取消时仍能完成。
+* **恢复权限剥离**：恢复前从转储文件中剥离 `SET @@GLOBAL.GTID_PURGED`、`SET GLOBAL`
+  和 `CHANGE MASTER` 行，使 `mysql` 客户端导入时无需 SUPER 权限。
 
 ---
 
-## Project layout
+## 项目结构
 
 ```
 .
 ├── main.go
-├── cmd/                       # CLI commands (cobra)
+├── cmd/                       # CLI 命令（cobra）
 │   ├── root.go backup.go daemon.go stream.go list.go
 │   ├── verify.go restore.go prune.go server.go version.go init.go
-│   └── web/                   # embedded read-only dashboard
+│   └── web/                   # 内嵌只读监控面板
 ├── internal/
-│   ├── config/                # YAML + ${VAR} expansion + validation
-│   ├── core/                  # metadata, retention, scheduler, stream scheduler, verify
-│   ├── model/                 # BackupMetadata, LogPosition, BackupType
-│   ├── plugin/                # plugin interface + registry
-│   │   ├── mysql/             # mysqldump + binlog streamer + replayer + stream
-│   │   ├── postgresql/        # pg_dump + WAL logical replication + stream
-│   │   ├── h2/                # Shell SCRIPT + RunScript + changelog stream
-│   │   └── sqlite/            # sqlite3 dump/restore + WAL monitor stream
-│   └── storage/               # interface, local, s3, crypto pipeline
+│   ├── config/                # YAML + ${VAR} 展开 + 验证
+│   ├── core/                  # 元数据、保留策略、调度器、流式调度器、校验
+│   ├── model/                 # BackupMetadata、LogPosition、BackupType
+│   ├── plugin/                # 插件接口 + 注册表
+│   │   ├── mysql/             # mysqldump + binlog 流式传输 + 重放器 + stream
+│   │   ├── postgresql/        # pg_dump + WAL 逻辑复制 + stream
+│   │   ├── h2/                # Shell SCRIPT + RunScript + 变更日志流式传输
+│   │   └── sqlite/            # sqlite3 转储/恢复 + WAL 监控流式传输
+│   └── storage/               # 接口、本地存储、S3、加密管线
 ├── pkg/version/
 ├── tests/
 │   ├── docker-compose.yml
-│   └── scripts/               # e2e scripts for all database types
+│   └── scripts/               # 所有数据库类型的端到端测试脚本
 ├── Dockerfile
 ├── Makefile
-├── config.yaml                # sample config with all 4 database types + streaming
-├── .env-dev                   # S3 credentials for the RustFS endpoint
+├── config.yaml                # 包含全部 4 种数据库类型 + 流式配置的示例
+├── .env-dev                   # RustFS 端点的 S3 凭证
 └── README.md
 ```
 
 ---
 
-## Security notes
+## 安全说明
 
-* Database passwords are injected via environment variables; `mysqldump` and
-  `mysql` receive them via `MYSQL_PWD`, `pg_dump` and `psql` via `PGPASSWORD`,
-  never on the command line.
-* H2 password is passed via the Shell/RunScript command line; use a dedicated
-  low-privilege H2 user if possible.
-* SQLite databases are accessed via the `sqlite3` CLI; no network credentials
-  are involved.
-* S3 credentials use the AWS SDK default credential chain; explicit
-  `access_key`/`secret_key` in config overrides it.
-* AES-256-GCM encryption (optional) uses a per-object random nonce and a
-  `WLT1` magic header so misconfigured decryptions fail loudly.
-* Logs never include passwords or encryption keys.
+* 数据库密码通过环境变量注入；`mysqldump` 和 `mysql` 通过 `MYSQL_PWD` 接收，
+  `pg_dump` 和 `psql` 通过 `PGPASSWORD` 接收，绝不暴露在命令行上。
+* H2 密码通过 Shell/RunScript 命令行传递；如可能，请使用专用的低权限 H2 用户。
+* SQLite 数据库通过 `sqlite3` CLI 访问，不涉及网络凭证。
+* S3 凭证使用 AWS SDK 默认凭证链；配置中显式指定的 `access_key`/`secret_key` 会覆盖默认值。
+* AES-256-GCM 加密（可选）使用每个对象独立的随机 nonce 和 `WLT1` 魔术头，
+  确保配置错误的解密操作会立即失败。
+* 日志绝不包含密码或加密密钥。
 
 ---
 
-## Troubleshooting
+## 故障排查
 
-| Symptom | Likely cause / fix |
+| 症状 | 可能原因 / 解决方法 |
 | --- | --- |
-| `config references unset environment variables` | Source `.env-dev` (or your `.env`) before running waltch: `set -a; . ./.env-dev; set +a` |
-| `mysqldump: command not found` | Install `mysql-client` (`apk add mysql-client` / `apt-get install default-mysql-client`) |
-| `pg_dump: command not found` | Install `postgresql-client` (`apt-get install postgresql-client`) |
-| `sqlite3: command not found` | Install `sqlite3` (`apt-get install sqlite3`) |
-| `failed to connect to h2 tcp` | H2 must run in TCP server mode: `java -cp h2.jar org.h2.tools.Server -tcp -tcpPort 9092` |
-| `no full backup before <time>` | Run `waltch backup` first, or pick a later `--target-time` |
-| `no streaming snapshot for <instance>` | Run `waltch stream` first to create an initial snapshot |
-| `checksum mismatch` | The stored object was corrupted or the encryption key changed; re-run the backup |
-| `wal2json not installed` | Install the PostgreSQL logical decoding plugin: `apt-get install postgresql-16-wal2json` |
-| `replication slot already exists` | The slot name is already taken; use a different `slot_name` in config or drop the existing slot |
-| `database is locked` (SQLite) | Another process has the database locked; ensure exclusive access during backup |
-| S3 `AccessDenied` | Check that the bucket exists and the configured credentials have read/write on it |
-| daemon not picking up new binlogs | Ensure `log-bin`, `binlog_format=ROW`, `gtid_mode=ON` are set on MySQL |
-| streaming not starting | Ensure `backup.streaming.enabled=true` in config and the database is reachable |
+| `config references unset environment variables` | 运行 waltch 前先加载 `.env-dev`（或你的 `.env`）：`set -a; . ./.env-dev; set +a` |
+| `mysqldump: command not found` | 安装 `mysql-client`（`apk add mysql-client` / `apt-get install default-mysql-client`） |
+| `pg_dump: command not found` | 安装 `postgresql-client`（`apt-get install postgresql-client`） |
+| `sqlite3: command not found` | 安装 `sqlite3`（`apt-get install sqlite3`） |
+| `failed to connect to h2 tcp` | H2 必须以 TCP 服务器模式运行：`java -cp h2.jar org.h2.tools.Server -tcp -tcpPort 9092` |
+| `no full backup before <time>` | 先运行 `waltch backup`，或选择更晚的 `--target-time` |
+| `no streaming snapshot for <instance>` | 先运行 `waltch stream` 创建初始快照 |
+| `checksum mismatch` | 存储对象已损坏或加密密钥已变更；重新执行备份 |
+| `wal2json not installed` | 安装 PostgreSQL 逻辑解码插件：`apt-get install postgresql-16-wal2json` |
+| `replication slot already exists` | 复制槽名称已被占用；在配置中使用不同的 `slot_name` 或删除现有槽 |
+| `database is locked`（SQLite） | 另一个进程已锁定数据库；确保备份时独占访问 |
+| S3 `AccessDenied` | 检查 Bucket 是否存在，以及配置的凭证是否具有读写权限 |
+| 守护进程未获取新的 binlog | 确保 MySQL 已启用 `log-bin`、`binlog_format=ROW`、`gtid_mode=ON` |
+| 流式传输未启动 | 确保配置中 `backup.streaming.enabled=true` 且数据库可访问 |
